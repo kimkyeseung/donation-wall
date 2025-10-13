@@ -1,187 +1,201 @@
-"use client";
+'use client'
 
-import { useEffect, useRef, useState, type FC } from "react";
-import Matter, { Engine, Render } from "matter-js";
+import { useEffect, useRef, useState, type FC, memo } from 'react'
+import Matter, { Engine, Body } from 'matter-js'
+import Stone from './Stone'
+
+// --- Types ---
+interface StoneState {
+  id: number
+  position: { x: number; y: number }
+  angle: number
+  name: string
+  imagePath: string
+  width: number
+  height: number
+}
 
 const STONE_IMAGE_PATHS = [
-  "/stone1.png",
-  "/stone2.png",
-  "/stone3.png",
-  "/stone4.png",
-  "/stone5.png",
-  "/stone6.png",
-  "/stone7.png",
-];
+  '/stone1.png',
+  '/stone2.png',
+  '/stone3.png',
+  '/stone4.png',
+  '/stone5.png',
+  '/stone6.png',
+  '/stone7.png',
+  '/stone8.png',
+  '/stone9.png',
+  '/stone10.png',
+]
 
+// --- Main Wall Component ---
 const StoneWall: FC = () => {
-  const canvasRef = useRef<HTMLDivElement | null>(null);
-  const matterInstance = useRef<{
-    engine: Engine | null;
-    render: Render | null;
-  }>({
-    engine: null,
-    render: null,
-  });
-  const loadedImages = useRef<Record<string, HTMLImageElement>>({});
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const engineRef = useRef<Engine | null>(null)
+  const loadedImages = useRef<Record<string, HTMLImageElement>>({})
+  // Matter.js의 Body 객체를 별도로 관리하기 위한 ref
+  const bodiesRef = useRef<Record<number, Body>>({})
 
-  // 1. 캔버스 크기를 동적으로 관리할 상태 추가
-  const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+  // React 상태에는 렌더링에 필요한 데이터만 저장
+  const [stones, setStones] = useState<StoneState[]>([])
+  const [dimensions, setDimensions] = useState({ width: 0, height: 0 })
 
-  // 이미지 사전 로딩 (기존과 동일)
+  // 이미지 사전 로딩
   useEffect(() => {
-    let loadedCount = 0;
     STONE_IMAGE_PATHS.forEach((path) => {
-      const img = new Image();
-      img.src = path;
+      const img = new Image()
+      img.src = path
       img.onload = () => {
-        loadedImages.current[path] = img;
-        loadedCount++;
-        if (loadedCount === STONE_IMAGE_PATHS.length) {
-          console.log("모든 이미지 로딩 완료!");
-        }
-      };
-    });
-  }, []);
-
-  // 2. 캔버스 div의 크기를 감지하고 window resize에 대응하는 useEffect
-  useEffect(() => {
-    if (!canvasRef.current) return;
-
-    const updateDimensions = () => {
-      if (canvasRef.current) {
-        setDimensions({
-          width: canvasRef.current.clientWidth,
-          height: canvasRef.current.clientHeight,
-        });
+        loadedImages.current[path] = img
       }
-    };
+    })
+  }, [])
 
-    updateDimensions(); // 초기 사이즈 설정
-    window.addEventListener("resize", updateDimensions); // 리사이즈 이벤트 리스너 등록
-
-    return () => {
-      window.removeEventListener("resize", updateDimensions); // 클린업
-    };
-  }, []);
-
-  // 3. Matter.js 엔진 설정 useEffect (dimensions가 변경될 때마다 실행)
+  // 컨테이너 크기 감지
   useEffect(() => {
-    // dimensions가 아직 설정되지 않았거나, canvasRef가 없으면 실행하지 않음
-    if (dimensions.width === 0 || !canvasRef.current) return;
+    const updateDimensions = () => {
+      if (containerRef.current) {
+        setDimensions({
+          width: containerRef.current.clientWidth,
+          height: containerRef.current.clientHeight,
+        })
+      }
+    }
+    updateDimensions()
+    window.addEventListener('resize', updateDimensions)
+    return () => window.removeEventListener('resize', updateDimensions)
+  }, [])
 
-    const { World, Bodies, Mouse, MouseConstraint, Runner } = Matter;
+  // Matter.js 엔진 및 렌더링 루프 설정
+  useEffect(() => {
+    if (dimensions.width === 0) return
 
-    const engine = Engine.create();
-    const render = Render.create({
-      element: canvasRef.current,
-      engine: engine,
-      options: {
-        width: dimensions.width, // 동적 너비 적용
-        height: dimensions.height, // 동적 높이 적용
-        wireframes: false,
-        background: "transparent", // 부모의 배경색을 따르도록 transparent로 변경
-      },
-    });
+    const engine = Engine.create()
+    engine.gravity.y = 1
+    engineRef.current = engine
 
-    matterInstance.current.engine = engine;
-    matterInstance.current.render = render;
-
-    // 4. 화면 크기에 맞는 벽과 바닥 생성
-    const wallOptions = { isStatic: true, render: { visible: false } };
+    const { World, Bodies } = Matter
+    const wallOptions = { isStatic: true, render: { visible: false } }
     const ground = Bodies.rectangle(
       dimensions.width / 2,
       dimensions.height + 25,
       dimensions.width,
       50,
       wallOptions
-    );
+    )
     const leftWall = Bodies.rectangle(
       -25,
       dimensions.height / 2,
       50,
       dimensions.height,
       wallOptions
-    );
+    )
     const rightWall = Bodies.rectangle(
       dimensions.width + 25,
       dimensions.height / 2,
       50,
       dimensions.height,
       wallOptions
-    );
+    )
+    World.add(engine.world, [ground, leftWall, rightWall])
 
-    const mouse = Mouse.create(render.canvas);
-    const mouseConstraint = MouseConstraint.create(engine, {
-      mouse: mouse,
-      constraint: { stiffness: 0.2, render: { visible: false } },
-    });
-
-    World.add(engine.world, [ground, leftWall, rightWall, mouseConstraint]);
-    const runner = Runner.create();
-    Runner.run(runner, engine);
-    Render.run(render);
+    let frameId: number
+    const gameLoop = () => {
+      if (engineRef.current) {
+        Engine.update(engineRef.current, 1000 / 60)
+        // 매 프레임마다 물리 엔진의 최신 위치/각도 값으로 React 상태를 업데이트
+        setStones((currentStones) =>
+          currentStones.map((stone) => {
+            const body = bodiesRef.current[stone.id]
+            if (!body) return stone
+            return {
+              ...stone,
+              position: { ...body.position }, // 새 객체를 만들어 변화를 감지하도록 함
+              angle: body.angle,
+            }
+          })
+        )
+      }
+      frameId = requestAnimationFrame(gameLoop)
+    }
+    gameLoop()
 
     return () => {
-      Render.stop(render);
-      World.clear(engine.world, false);
-      Engine.clear(engine);
-      if (render.canvas) {
-        render.canvas.remove();
+      cancelAnimationFrame(frameId)
+      if (engineRef.current) {
+        World.clear(engineRef.current.world, false)
+        Engine.clear(engineRef.current)
       }
-    };
-  }, [dimensions]); // dimensions가 변경되면 이 effect를 다시 실행
-
-  const addStone = () => {
-    const engine = matterInstance.current.engine;
-    if (!engine || dimensions.width === 0) return;
-
-    const { Bodies, World } = Matter;
-    // 돌 생성 위치 랜덤
-    const x = Math.random() * (dimensions.width - 100) + 50;
-    const randomImgPath =
-      STONE_IMAGE_PATHS[Math.floor(Math.random() * STONE_IMAGE_PATHS.length)];
-    const image = loadedImages.current[randomImgPath];
-
-    if (!image) {
-      console.warn("아직 이미지가 로드되지 않았습니다:", randomImgPath);
-      return;
+      bodiesRef.current = {}
     }
+  }, [dimensions])
 
-    const scale = 0.6;
-    const stoneWidth = image.width * scale;
-    const stoneHeight = image.height * scale;
-    const radiusSize = Math.min(stoneWidth, stoneHeight) / 2;
+  const addStone = (name: string) => {
+    const engine = engineRef.current
+    if (!engine || dimensions.width === 0) return
 
-    const stone = Bodies.circle(x, 50, radiusSize, {
-      restitution: 0.1,
+    const { Bodies, World } = Matter
+    const x = Math.random() * (dimensions.width - 100) + 50
+    const path =
+      STONE_IMAGE_PATHS[Math.floor(Math.random() * STONE_IMAGE_PATHS.length)]
+    const image = loadedImages.current[path]
+    if (!image) return
+
+    const scale = 0.6
+    const width = image.width * scale
+    const height = image.height * scale
+    const radius = Math.min(width, height) / 2
+
+    const body = Bodies.circle(x, -50, radius, {
+      restitution: 0.2,
       friction: 0.8,
       density: 0.05,
-      render: {
-        sprite: {
-          texture: randomImgPath,
-          xScale: scale,
-          yScale: scale,
-        },
+    })
+
+    bodiesRef.current[body.id] = body // body는 ref에서 관리
+    World.add(engine.world, body)
+
+    // React 상태에는 초기 렌더링 데이터만 추가
+    setStones((prev) => [
+      ...prev,
+      {
+        id: body.id,
+        position: { ...body.position },
+        angle: body.angle,
+        name,
+        imagePath: path,
+        width,
+        height,
       },
-    });
-    World.add(engine.world, stone);
-  };
+    ])
+  }
 
-  // BroadcastChannel useEffect (기존과 동일)
+  // BroadcastChannel 리스너
   useEffect(() => {
-    const channel = new BroadcastChannel("stone-channel");
+    const channel = new BroadcastChannel('stone-channel')
     channel.onmessage = (event) => {
-      if (event.data.action === "addStone") {
-        addStone();
+      if (event.data.action === 'addStone' && event.data.name) {
+        addStone(event.data.name)
       }
-    };
-    return () => {
-      channel.close();
-    };
-  }, [dimensions]); // addStone이 dimensions에 의존하므로, 여기에도 추가해줍니다.
+    }
+    return () => channel.close()
+  }, [dimensions])
 
-  // 6. 부모의 크기를 100% 채우도록 className 추가
-  return <div ref={canvasRef} className="w-full h-full" />;
-};
+  return (
+    <div ref={containerRef} className="w-full h-full relative overflow-hidden">
+      {stones.map((stone) => (
+        <Stone
+          key={stone.id}
+          position={stone.position}
+          angle={stone.angle}
+          name={stone.name}
+          imagePath={stone.imagePath}
+          width={stone.width}
+          height={stone.height}
+        />
+      ))}
+    </div>
+  )
+}
 
-export default StoneWall;
+export default StoneWall
