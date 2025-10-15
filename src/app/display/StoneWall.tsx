@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState, type FC, memo } from 'react'
-import Matter, { Engine, Body } from 'matter-js'
+import { useEffect, useRef, useState, type FC } from 'react'
+import Matter, { Engine, Body, Mouse, MouseConstraint } from 'matter-js'
 import Stone from './Stone'
 
 // --- Types ---
@@ -68,13 +68,25 @@ const StoneWall: FC = () => {
 
   // Matter.js 엔진 및 렌더링 루프 설정
   useEffect(() => {
-    if (dimensions.width === 0) return
+    if (dimensions.width === 0 || !containerRef.current) return
 
     const engine = Engine.create()
     engine.gravity.y = 1
     engineRef.current = engine
 
     const { World, Bodies } = Matter
+
+    const mouse = Mouse.create(containerRef.current)
+    const mouseConstraint = MouseConstraint.create(engine, {
+      mouse,
+      constraint: {
+        stiffness: 0.2,
+        render: {
+          visible: false,
+        },
+      },
+    })
+
     const wallOptions = { isStatic: true, render: { visible: false } }
     const ground = Bodies.rectangle(
       dimensions.width / 2,
@@ -97,7 +109,7 @@ const StoneWall: FC = () => {
       dimensions.height,
       wallOptions
     )
-    World.add(engine.world, [ground, leftWall, rightWall])
+    World.add(engine.world, [ground, leftWall, rightWall, mouseConstraint])
 
     let frameId: number
     const gameLoop = () => {
